@@ -1,0 +1,70 @@
+const { Client, GatewayIntentBits } = require('discord.js');
+const puppeteer = require('puppeteer');
+const fs = require('fs');
+
+const TOKEN = process.env.DISCORD_TOKEN;
+const CHANNEL_ID = process.env.CHANNEL_ID;
+
+const LIST_URL = 'https://cafe.naver.com/f-e/30550187?menuid=1';
+const GM_NAME = 'GM Plunderer';
+
+const FILE = 'last.txt';
+
+function getLastId() {
+  if (!fs.existsSync(FILE)) return null;
+  return fs.readFileSync(FILE, 'utf8');
+}
+
+function saveLastId(id) {
+  fs.writeFileSync(FILE, id);
+}
+
+const client = new Client({
+  intents: [GatewayIntentBits.Guilds]
+});
+
+async function getLatestPost() {
+  const browser = await puppeteer.launch({
+    headless: true,
+    args: ['--no-sandbox', '--disable-setuid-sandbox']
+  });
+
+  const page = await browser.newPage();
+  await page.goto(LIST_URL, { waitUntil: 'networkidle2' });
+
+  const frame = page.frames().find(f => f.url().includes('ArticleList'));
+
+  const post = await frame.evaluate(() => {
+    const row = document.querySelector('tr');
+    const link = row.querySelector('a.article').href;
+    const author = row.querySelector('.p-nick').innerText;
+    const id = link.match(/articles\/(\d+)/)[1];
+    return { link, author, id };
+  });
+
+  await browser.close();
+  return post;
+}
+
+async function check() {
+  const latest = await getLatestPost();
+  const lastId = getLastId();
+
+  if (!latest.author.includes(GM_NAME)) return;
+  if (latest.id === lastId) return;
+
+  const channel = await client.channels.fetch(CHANNEL_ID);
+  await channel.send(`📢 GM vừa đăng bài mới!\n${latest.link}`);
+
+  saveLastId(latest.id);
+}
+
+client.once('ready', () => {
+  console.log('Bot online');
+
+  setInterval(() => {
+    check().catch(console.error);
+  }, 300000); // 5 phút
+});
+
+client.login(TOKEN);
